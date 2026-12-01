@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# start | stop | restart | status | logs | run [args] | tui [args] | face [args] | interview <folder> [args] | inbox
+#   run  = plain CLI in the foreground with --debug (service stopped first)
+#   tui  = terminal UI          face = animated face window
+#   interview = terminal UI running the script in <folder>; transcript, cues and audio live there
+#   inbox = list the pending tasks offered when the wake word is heard
+#   VOICE_SERVER, VOICE_WAKE, VOICE_INBOX and the VOICE_FACE* settings in ~/.config/voice-client/env apply to every front end
+set -euo pipefail
+APP="$HOME/.local/share/voice-client"
+ENV="$HOME/.config/voice-client/env"
+for NAME in VOICE_SERVER VOICE_WAKE VOICE_INBOX VOICE_FACES VOICE_FACE_STYLE VOICE_FACE_VOICE; do
+  VALUE="$(grep -E "^$NAME=" "$ENV" 2>/dev/null | tail -1 | cut -d= -f2-)" || true
+  [ -z "$VALUE" ] || [ -n "${!NAME:-}" ] || export "$NAME=$VALUE"
+done
+case "${1:-status}" in
+  start)   systemctl --user start voice-client; systemctl --user --no-pager status voice-client | head -5 ;;
+  stop)    systemctl --user stop voice-client ;;
+  restart) systemctl --user restart voice-client ;;
+  status)  systemctl --user --no-pager status voice-client | head -8 ;;
+  logs)    journalctl --user -u voice-client -f ;;
+  run)     shift; systemctl --user stop voice-client 2>/dev/null || true
+           PYTHONUNBUFFERED=1 PYNPUT_BACKEND=xorg exec "$APP/.venv/bin/python" "$APP/voice_client.py" --debug "$@" ;;
+  tui)     shift; systemctl --user stop voice-client 2>/dev/null || true
+           PYNPUT_BACKEND=xorg exec "$APP/.venv/bin/python" "$APP/voice_tui.py" "$@" ;;
+  face)    shift; systemctl --user stop voice-client 2>/dev/null || true
+           PYNPUT_BACKEND=xorg exec "$APP/.venv/bin/python" "$APP/voice_face.py" "$@" ;;
+  interview) shift; [ -f "${1:-}/script.md" ] || { echo "usage: voicectl interview <folder with script.md> [client args]" >&2; exit 2; }
+           FOLDER="$1"; shift; systemctl --user stop voice-client 2>/dev/null || true
+           PYNPUT_BACKEND=xorg exec "$APP/.venv/bin/python" "$APP/voice_tui.py" --interview "$FOLDER" "$@" ;;
+  inbox)   cd "$APP" && exec "$APP/.venv/bin/python" -c 'import os, voice_core
+for item in voice_core.Inbox(os.environ.get("VOICE_INBOX") or voice_core.INBOX).pending(): print(item["id"], "|", item.get("status", "pending"), "|", item["title"])' ;;
+  *) echo "usage: voicectl start|stop|restart|status|logs|run|tui|face|interview|inbox [client args]" >&2; exit 2 ;;
+esac

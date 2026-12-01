@@ -1,0 +1,10 @@
+[Unit]
+Description=Voice assistant echo-cancel nodes
+After=pipewire.service wireplumber.service
+BindsTo=pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pipewire -c voice-ec.conf
+Restart=on-failure
+Slice=session.slice
