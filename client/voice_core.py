@@ -26,6 +26,7 @@ AEC_SOURCE = "voice_ec_source"
 AEC_DEVICE = "voice_ec"
 IDLE_S = 45
 IDLE_IN_TASK_S = 600
+HALF_DUPLEX_TAIL_S = 0.35
 INBOX = "~/.local/share/voice-client/inbox"
 
 
@@ -68,6 +69,7 @@ class Playback:
         self.buf = bytearray()
         self.on_level = on_level
         self.first_play_t: float | None = None
+        self.last_play_t = 0.0
         self.stream = sd.RawOutputStream(samplerate=rate, channels=1, dtype="int16", blocksize=480, device=device, callback=self._cb, latency="low")
         self.stream.start()
 
@@ -76,8 +78,10 @@ class Playback:
         with self.lock:
             chunk = bytes(self.buf[:need])
             del self.buf[:need]
-            if chunk and self.first_play_t is None:
-                self.first_play_t = time.perf_counter()
+            if chunk:
+                self.last_play_t = time.perf_counter()
+                if self.first_play_t is None:
+                    self.first_play_t = self.last_play_t
         outdata[: len(chunk)] = chunk
         if len(chunk) < need:
             outdata[len(chunk):] = b"\x00" * (need - len(chunk))
@@ -98,6 +102,9 @@ class Playback:
     def queued_ms(self) -> float:
         with self.lock:
             return len(self.buf) / 2 / self.rate * 1000
+
+    def audible(self, tail_s: float) -> bool:
+        return self.queued_ms() > 0 or time.perf_counter() - self.last_play_t < tail_s
 
     def close(self) -> None:
         self.stream.stop()
@@ -208,7 +215,7 @@ class Inbox:
 
 
 class VoiceSession:
-    def __init__(self, server: str, input_device=None, output_device=None, ptt: bool = False, ptt_key: str = "scroll_lock", on_event=None, say: str | None = None, debug: bool = False, interview: TaskFolder | None = None, wake: list[str] | None = None, inbox: Inbox | None = None):
+    def __init__(self, server: str, input_device=None, output_device=None, ptt: bool = False, ptt_key: str = "scroll_lock", on_event=None, say: str | None = None, debug: bool = False, interview: TaskFolder | None = None, wake: list[str] | None = None, inbox: Inbox | None = None, half_duplex: bool = False):
         self.server = server
         self.input_device = input_device
         self.output_device = output_device
@@ -221,6 +228,7 @@ class VoiceSession:
         self.task: TaskFolder | None = None
         self.wake = wake or []
         self.inbox = inbox
+        self.half_duplex = half_duplex
         self.acked: set[str] = set()
 
         self.state = "connecting"
@@ -395,6 +403,8 @@ class VoiceSession:
             self.mic_level = max(level, self.mic_level * 0.8)
             if self.muted or (self.ptt and not self.ptt_down.is_set()):
                 return
+            if self.half_duplex and self._playback is not None and self._playback.audible(HALF_DUPLEX_TAIL_S):
+                pcm = bytes(len(pcm))
             loop.call_soon_threadsafe(_enqueue, pcm)
 
         async with websockets.connect(self.server, max_size=16 * 1024 * 1024, ping_interval=20) as ws:
@@ -581,6 +591,7 @@ def add_common_args(p, ptt_default_key="scroll_lock"):
     p.add_argument("--interview", default=None, metavar="FOLDER", help="scripted session: folder holding script.md (and brief.md, cues.txt); the transcript and audio are saved there")
     p.add_argument("--silence-ms", type=int, default=None, help="with --interview: how long a pause ends your turn (default 1600)")
     p.add_argument("--wake", default=os.environ.get("VOICE_WAKE") or None, metavar="WORDS", help="stay silent until one of these comma-separated words or phrases is heard")
+    p.add_argument("--half-duplex", action="store_true", default=bool(os.environ.get("VOICE_HALF_DUPLEX")), help="close the mic while the assistant is speaking: no barge-in, but it cannot hear itself through loud speakers")
     p.add_argument("--inbox", nargs="?", const=INBOX, default=os.environ.get("VOICE_INBOX") or None, metavar="FOLDER", help=f"on waking, offer the pending tasks in this folder (default {INBOX})")
 
 
@@ -589,4 +600,5 @@ def session_options(args) -> dict:
         "interview": TaskFolder(args.interview, args.silence_ms) if args.interview else None,
         "wake": [word.strip() for word in (args.wake or "").split(",") if word.strip()],
         "inbox": Inbox(args.inbox) if args.inbox else None,
+        "half_duplex": args.half_duplex,
     }

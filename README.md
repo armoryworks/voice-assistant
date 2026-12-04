@@ -177,7 +177,10 @@ such as `f9`, `ctrl_r`, `pause`), `--debug` (print timings), `--input-device` / 
 (sounddevice index or name; `--list-devices` shows them; default is the `voice_ec` device when it
 exists), `--server ws://host:8765/ws` (or `VOICE_SERVER` in `~/.config/voice-client/env`; default
 `ws://localhost:8765/ws`), `--say "text"` (on connect, have the assistant answer that
-text through the speakers: an echo-cancel check that needs no microphone input).
+text through the speakers: an echo-cancel check that needs no microphone input),
+`--half-duplex` (or `VOICE_HALF_DUPLEX=1`; close the microphone while the assistant is speaking,
+for loud speakers that echo cancelling cannot fully remove: it can no longer hear itself, and
+it can no longer be interrupted by voice).
 
 ### Wake word (`--wake`, `VOICE_WAKE`)
 

@@ -8,7 +8,7 @@
 set -euo pipefail
 APP="$HOME/.local/share/voice-client"
 ENV="$HOME/.config/voice-client/env"
-for NAME in VOICE_SERVER VOICE_WAKE VOICE_INBOX VOICE_FACES VOICE_FACE_STYLE VOICE_FACE_VOICE; do
+for NAME in VOICE_SERVER VOICE_WAKE VOICE_INBOX VOICE_HALF_DUPLEX VOICE_FACES VOICE_FACE_STYLE VOICE_FACE_VOICE; do
   VALUE="$(grep -E "^$NAME=" "$ENV" 2>/dev/null | tail -1 | cut -d= -f2-)" || true
   [ -z "$VALUE" ] || [ -n "${!NAME:-}" ] || export "$NAME=$VALUE"
 done
